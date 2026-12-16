@@ -96,6 +96,12 @@ function money(man) {
   return comma(Math.round(man / 10) * 10) + '만원';
 }
 const ymLabel = (ym) => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
+// 매매·전월세 기준 기간이 같으면 하나로, 다르면 나눠 적는다
+function periodText() {
+  const a = spanLabel(D.windows.sale.month), b = spanLabel(D.windows.rent.month);
+  return a === b ? a : `매매 ${a} · 전월세 ${b}`;
+}
+const statusText = (w) => (w?.provisional ? '신고 진행 중' : '확정');
 function spanLabel(w) {
   if (!w) return '';
   const s = w.start.slice(0, 7), e = w.ym;
@@ -110,6 +116,8 @@ function pctText(p, digits = 1) {
   return d === 'flat' ? `보합(${p > 0 ? '+' : p < 0 ? '−' : ''}${v}%)` : `${d === 'up' ? '▲' : '▼'} ${v}%`;
 }
 function idxText(p) { if (p == null) return '—'; if (p === 0) return '보합 0.00%'; return `${p > 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(2)}%`; }
+// 가진 주간 자료가 전부 같은 방향이면 그 앞은 모른다 → '최소 n주'
+const streakText = (r) => `${r.streakCapped ? '최소 ' : ''}${r.streak}주 연속 ${r.last > 0 ? '상승' : '하락'}`;
 const idxDir = (p) => (p == null || p === 0 ? 'flat' : p > 0 ? 'up' : 'down');
 
 // 지역·유형의 지표 하나. 동 값이 표본 부족이면 구 값으로 대신한다
@@ -254,7 +262,7 @@ function monthCard(st, fmt, th) {
   const vs = ['sale', 'jeonse', 'wolse'].map((k) => view(st.gu, st.dong, st.seg, k));
   const sw = D.windows.sale.month, rw = D.windows.rent.month;
   const title = `${areaTitle(st)} ${SEG_NAME[st.seg]}`;
-  const period = spanLabel(sw);
+  const period = periodText();
   const right = [`${period} 계약 기준`, '최근 3개월 중위값'];
   let o = `<rect width="${W}" height="${H}" fill="${th.bg}"/>`;
   o += header(W, s, th, '우리동네 시세 지수표', title, fmt === 'landscape' ? right : null, p);
@@ -284,7 +292,7 @@ function monthCard(st, fmt, th) {
   }
   const fb = vs.some((v) => v.fallback) ? ' · "구 기준"은 동 표본이 적어 구 값을 쓴 것' : '';
   const lines = [
-    `매매 ${period}(확정) · 전월세 ${spanLabel(rw)}${rw?.provisional ? '(신고 진행 중)' : ''} · 표본 매매 ${comma(vs[0].n)} / 전세 ${comma(vs[1].n)} / 월세 ${comma(vs[2].n)}건${fb}`,
+    `매매 ${spanLabel(sw)}(${statusText(sw)}) · 전월세 ${spanLabel(rw)}(${statusText(rw)}) · 표본 매매 ${comma(vs[0].n)} / 전세 ${comma(vs[1].n)} / 월세 ${comma(vs[2].n)}건${fb}`,
     `출처 국토교통부 실거래가 공개자료(해제·직거래 제외) · 월세는 보증금을 연 ${D.rate * 100}%로 환산해 비교 · 시세 참고용이며 개별 매물 가격과 다를 수 있습니다`,
   ];
   if (fmt === 'kakao') lines.splice(1, 1, '출처 국토교통부 실거래가 · 시세 참고용이며 개별 매물 가격과 다를 수 있습니다');
@@ -312,7 +320,7 @@ function weekCard(st, fmt, th) {
   const land = fmt === 'landscape';
   o += T(bx, by + 40 * s, '이번 주', 36 * s, th.sub, { w: 700 });
   o += T(bx, by + 190 * s, big, 150 * s, col, { w: 800, ls: -4 });
-  const streakTxt = r.streak >= 2 ? `${r.streak}주${r.streak >= r.series.length ? ' 넘게' : ''} 연속 ${r.last > 0 ? '상승' : '하락'}` : r.last === 0 ? '변동 없음' : '';
+  const streakTxt = r.streak >= 2 ? streakText(r) : r.last === 0 ? '변동 없음' : '';
   const lines = [
     [`최근 4주 누적`, idxText(r.cum4), idxDir(r.cum4)],
     [`서울 전체 이번 주`, idxText(seoul?.last), idxDir(seoul?.last)],
@@ -353,7 +361,7 @@ function svgWrap(W, H, body) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${FONT}">${body}</svg>`;
 }
 function render(st, fmt, theme) {
-  const th = THEMES[theme || (fmt === 'landscape' || fmt === 'portrait' ? 'dark' : 'light')];
+  const th = THEMES[Object.hasOwn(THEMES, theme || '') ? theme : (fmt === 'landscape' || fmt === 'portrait' ? 'dark' : 'light')];
   return st.slide === 'week' ? weekCard(st, fmt, th) : monthCard(st, fmt, th);
 }
 
@@ -367,19 +375,19 @@ function kakaoText(st) {
   const out = [];
   for (const seg of (st.both ? ['apt', 'non'] : [st.seg])) {
     const vs = ['sale', 'jeonse', 'wolse'].map((k) => Object.assign(view(st.gu, st.dong, seg, k), { seg }));
-    out.push(`[${areaTitle(st)} ${SEG_NAME[seg]} 시세 · ${spanLabel(D.windows.sale.month)} 계약]`);
+    out.push(`[${areaTitle(st)} ${SEG_NAME[seg]} 시세 · ${periodText()} 계약]`);
     vs.forEach((v) => out.push('■ ' + lineFor(v)));
     out.push('');
   }
   const r = D.rone.byArea[st.gu];
-  if (r) out.push(`■ 이번 주 ${st.gu} 아파트값 ${idxText(r.last)}${r.streak >= 2 ? ` (${r.streak}주${r.streak >= r.series.length ? ' 넘게' : ''} 연속 ${r.last > 0 ? '상승' : '하락'})` : ''} — 한국부동산원 ${md(D.rone.asOf)} 기준`);
+  if (r) out.push(`■ 이번 주 ${st.gu} 아파트값 ${idxText(r.last)}${r.streak >= 2 ? ` (${streakText(r)})` : ''} — 한국부동산원 ${md(D.rone.asOf)} 기준`);
   out.push(`※ 국토교통부 실거래가 최근 3개월 중위값(해제·직거래 제외). 금액은 아파트 84㎡·비아파트 33㎡ 환산, 월세는 보증금 ${money(D.stdDep.apt)}(비아파트 ${money(D.stdDep.non)})일 때. 시세 참고용입니다.`);
   { const o = st.office, t = [o.office, o.tel, officeLine(o)].filter(Boolean).join(' · '); if (t) out.push(t); }
   return out.join('\n');
 }
 function blogText(st) {
   const name = areaTitle(st);
-  const period = spanLabel(D.windows.sale.month);
+  const period = periodText();
   const p = [];
   p.push(`${name} ${period} 시세 정리`);
   p.push('');
@@ -413,7 +421,7 @@ const st = {
   dong: q.get('dong') || '',
   seg: q.get('seg') === 'non' ? 'non' : 'apt',
   slide: q.get('slide') === 'week' ? 'week' : 'month',
-  fmt: FMT[q.get('fmt')] ? q.get('fmt') : 'blog',
+  fmt: Object.hasOwn(FMT, q.get('fmt') || '') ? q.get('fmt') : 'blog',
   // 사무소를 표시할 때는 공인중개사법 시행령 제17조의2 제1항의 다섯 가지(명칭·소재지·연락처·등록번호·대표 성명)를 함께 싣는다
   office: Object.fromEntries(OFFICE_KEYS.map((k) => [k, q.get(k) ?? localStorage.getItem('ni.' + k) ?? ''])),
 };
@@ -431,7 +439,9 @@ if (q.get('view') === 'display') {
   for (const seg of segs) { slides.push({ seg, slide: 'month' }); if (seg === 'apt') slides.push({ seg, slide: 'week' }); }
   const draw = () => {
     const fmt = q.get('orient') === 'portrait' || (q.get('orient') !== 'landscape' && innerHeight > innerWidth) ? 'portrait' : 'landscape';
-    screen.innerHTML = slides.map((sl, i) => `<div class="slide${i === cur ? ' on' : ''}">${render({ ...st, ...sl }, fmt, q.get('theme'))}</div>`).join('');
+    // 다 그린 뒤에 한 번에 바꾼다 — 그리다 실패하면 예외가 나고 지금 화면은 그대로 남는다
+    const html = slides.map((sl, i) => `<div class="slide${i === cur ? ' on' : ''}">${render({ ...st, ...sl }, fmt, q.get('theme'))}</div>`).join('');
+    screen.innerHTML = html;
   };
   let cur = 0;
   draw();
@@ -446,11 +456,21 @@ if (q.get('view') === 'display') {
     const old = window.__NEIGHBORHOOD_INDEX__;
     const tag = document.createElement('script');
     tag.src = 'index-data.js?t=' + Date.now();
+    const valid = (x) => x && x !== old && x.areas && x.gus && x.gus[st.gu] && x.areas[st.gu] && x.windows?.sale?.month && x.rone && x.builtAt !== old.builtAt;
     tag.onload = () => {
       const nd = window.__NEIGHBORHOOD_INDEX__;
-      if (nd && nd !== old && nd.areas && nd.windows && nd.builtAt !== old.builtAt) { D = nd; draw(); }
-      else window.__NEIGHBORHOOD_INDEX__ = old;
-      tag.remove();
+      const prevD = D;
+      try {
+        if (!valid(nd)) throw new Error('새 자료 형식이 맞지 않음');
+        D = nd;
+        draw();
+      } catch (e) {
+        D = prevD;                          // 이전 자료로 되돌린다(화면은 draw 가 실패해 그대로다)
+        window.__NEIGHBORHOOD_INDEX__ = old;
+        console.warn('자료 갱신 건너뜀:', e.message);
+      } finally {
+        tag.remove();
+      }
     };
     tag.onerror = () => { window.__NEIGHBORHOOD_INDEX__ = old; tag.remove(); };
     document.head.appendChild(tag);
@@ -459,7 +479,10 @@ if (q.get('view') === 'display') {
   window.__niRefresh = refreshData; // 점검용(콘솔에서 바로 불러 볼 수 있게)
   // 화면 코드(index.html)가 바뀐 것은 하루 한 번, 서버에 닿을 때만 새로고침해서 반영한다
   setInterval(async () => {
-    try { const r = await fetch(location.pathname + '?ping=' + Date.now(), { cache: 'no-store' }); if (r.ok) location.reload(); } catch { /* 끊김: 그대로 둔다 */ }
+    try {
+      const ok = async (u) => (await fetch(u + '?ping=' + Date.now(), { cache: 'no-store' })).ok;
+      if (await ok(location.pathname) && await ok(location.pathname.replace(/[^/]*$/, '') + 'index-data.js')) location.reload();
+    } catch { /* 끊김: 그대로 둔다 */ }
   }, 24 * 60 * 60 * 1000);
   return;
 }
@@ -467,9 +490,9 @@ if (q.get('view') === 'display') {
 // ── 편집 화면 ───────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
 const guSel = $('gu'), dongSel = $('dong');
-guSel.innerHTML = gus.map((g) => `<option${g === st.gu ? ' selected' : ''}>${g}</option>`).join('');
+guSel.innerHTML = gus.map((g) => `<option${g === st.gu ? ' selected' : ''}>${esc(g)}</option>`).join('');
 function fillDongs() {
-  dongSel.innerHTML = `<option value="">${st.gu} 전체</option>` + D.gus[st.gu].map((d) => `<option${d === st.dong ? ' selected' : ''}>${d}</option>`).join('');
+  dongSel.innerHTML = `<option value="">${esc(st.gu)} 전체</option>` + D.gus[st.gu].map((d) => `<option${d === st.dong ? ' selected' : ''}>${esc(d)}</option>`).join('');
 }
 function syncButtons() {
   for (const [id, key] of [['segBtns', 'seg'], ['slideBtns', 'slide'], ['fmtBtns', 'fmt']])
@@ -524,7 +547,7 @@ $('btnPng').onclick = async () => {
   }, 'image/png');
 };
 const sw = D.windows.sale.month, rw = D.windows.rent.month;
-$('basisHint').innerHTML = `자료 기준<br>· 매매 ${spanLabel(sw)} 계약(신고 확정분) · 대시보드 수집 ${D.dashGeneratedAt}<br>· 전월세 ${spanLabel(rw)} 계약${rw?.provisional ? '(신고 진행 중)' : ''} · 원자료 ${D.coverage.rent.to}까지${rw && !rw.yearAgo ? '<br>· 전월세 1년 전 비교: 원자료가 ' + D.coverage.rent.from.slice(0, 7) + '부터라 아직 없음' : ''}<br>· 부동산원 주간지수 ${D.rone.asOf} 조사분`;
+$('basisHint').innerHTML = `자료 기준<br>· 매매 ${esc(spanLabel(sw))} 계약(${statusText(sw)}) · 대시보드 수집 ${esc(D.dashGeneratedAt)}<br>· 전월세 ${esc(spanLabel(rw))} 계약(${statusText(rw)}) · 원자료 ${esc(D.coverage.rent.to)}까지${rw && !rw.yearAgo ? '<br>· 전월세 1년 전 비교: 원자료가 ' + esc(D.coverage.rent.from.slice(0, 7)) + '부터라 아직 없음' : ''}<br>· 부동산원 주간지수 ${esc(D.rone.asOf)} 조사분`;
 fillDongs();
 update();
 })();
