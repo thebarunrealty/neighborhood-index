@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>우리동네 시세 지수표</title>
+<script src="index-data.js"></script>
+<style>
+  :root { --font: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: var(--font); color: #1b2230; background: #eef1f5; }
+  /* 패널(편집 화면) */
+  .panel { display: grid; grid-template-columns: 340px 1fr; height: 100%; }
+  .side { background: #fff; border-right: 1px solid #dde2ea; padding: 22px 20px; overflow: auto; }
+  .side h1 { font-size: 19px; margin: 0 0 4px; }
+  .side .desc { font-size: 13px; color: #5b6576; margin: 0 0 18px; line-height: 1.5; }
+  .field { margin-bottom: 14px; }
+  .field > label { display: block; font-size: 12px; font-weight: 700; color: #5b6576; margin-bottom: 6px; }
+  select, input[type=text] { width: 100%; padding: 9px 10px; border: 1px solid #cfd6e0; border-radius: 8px; font: inherit; font-size: 14px; background: #fff; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg button { flex: 1 1 auto; padding: 8px 6px; border: 1px solid #cfd6e0; background: #fff; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button.on { background: #1b2230; color: #fff; border-color: #1b2230; }
+  .actions { display: grid; gap: 8px; margin-top: 18px; }
+  .actions button { padding: 11px; border-radius: 9px; border: 0; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; background: #e8ecf2; color: #1b2230; }
+  .actions button.primary { background: #c8102e; color: #fff; }
+  .hint { font-size: 12px; color: #6b7585; line-height: 1.55; margin-top: 14px; }
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #1b2230; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .stage { display: flex; align-items: center; justify-content: center; padding: 28px; overflow: auto; }
+  .stage svg { max-width: 100%; max-height: calc(100vh - 56px); height: auto; box-shadow: 0 10px 40px rgba(20,30,50,.18); border-radius: 6px; background: #fff; }
+  /* 디스플레이(외부 광고 화면) */
+  body.display { background: #070b14; overflow: hidden; cursor: none; }
+  body.display .panel { display: none; }
+  #screen { display: none; }
+  body.display #screen { display: block; width: 100vw; height: 100vh; }
+  #screen svg { width: 100%; height: 100%; display: block; }
+  #screen .slide { position: absolute; inset: 0; opacity: 0; transition: opacity 1s; }
+  #screen .slide.on { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <aside class="side">
+    <h1>우리동네 시세 지수표</h1>
+    <p class="desc">대시보드와 같은 실거래 자료로 만든 단순 지수표입니다. 동을 고르고 출력 형식을 정한 뒤 저장하거나 디스플레이로 띄우세요.</p>
+    <div class="field"><label>자치구</label><select id="gu"></select></div>
+    <div class="field"><label>동 (법정동)</label><select id="dong"></select></div>
+    <div class="field"><label>주택 유형</label><div class="seg" id="segBtns">
+      <button data-v="apt">아파트</button><button data-v="non">비아파트(주거)</button></div></div>
+    <div class="field"><label>내용</label><div class="seg" id="slideBtns">
+      <button data-v="month">월간 시세</button><button data-v="week">주간 아파트값</button></div></div>
+    <div class="field"><label>출력 형식</label><div class="seg" id="fmtBtns">
+      <button data-v="blog">블로그</button><button data-v="kakao">단톡방</button><button data-v="landscape">가로 화면</button><button data-v="portrait">세로 화면</button></div></div>
+    <div class="field"><label>사무소 표시 (선택)</label>
+      <input type="text" id="office" placeholder="예: ○○공인중개사사무소" style="margin-bottom:6px">
+      <input type="text" id="tel" placeholder="예: 02-000-0000"></div>
+    <div class="actions">
+      <button class="primary" id="btnPng">이미지(PNG) 저장</button>
+      <button id="btnKakao">단톡방 문구 복사</button>
+      <button id="btnBlog">블로그 문구 복사</button>
+      <button id="btnDisplay">디스플레이 화면 열기</button>
+    </div>
+    <p class="hint" id="basisHint"></p>
+  </aside>
+  <main class="stage" id="stage"></main>
+</div>
+<div id="screen"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+let D = window.__NEIGHBORHOOD_INDEX__;
+if (!D) { document.body.innerHTML = '<p style="padding:40px">index-data.js 가 없습니다. <code>node build.mjs</code> 를 먼저 실행하세요.</p>'; return; }
+
+const PY = 3.305785;
+const FMT = { landscape: [1920, 1080], portrait: [1080, 1920], blog: [1080, 1350], kakao: [1080, 1080] };
+const SEG_NAME = { apt: '아파트', non: '비아파트' };
+const SEG_LONG = { apt: '아파트', non: '빌라·오피스텔·원룸' };
+const FONT = "Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif";
+const THEMES = {
+  light: { bg: '#f4f6f9', card: '#ffffff', line: '#e3e8ef', ink: '#141a26', sub: '#5d6778', faint: '#9aa3b2', accent: '#c8102e', up: '#d92d3a', down: '#2f5fd0', flat: '#6b7585', spark: '#1b2230', band: '#141a26', bandInk: '#ffffff' },
+  dark:  { bg: '#0a1020', card: '#131c30', line: '#24304a', ink: '#ffffff', sub: '#b5c0d4', faint: '#7c89a3', accent: '#ff4d5e', up: '#ff5a66', down: '#5b8cff', flat: '#9aa6bb', spark: '#e8edf6', band: '#1d2942', bandInk: '#ffffff' },
+};
+
+// ── 값 다루기 ─────────────────────────────────────────────
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const comma = (n) => Math.round(n).toLocaleString('ko-KR');
+// 만원 → "25.6억" / "9,800만원"
+function money(man) {
+  if (man == null || !isFinite(man)) return '—';
+  if (man >= 10000) { const e = man / 10000; return (e >= 100 ? Math.round(e) : Math.round(e * 10) / 10) + '억'; }
+  return comma(Math.round(man / 10) * 10) + '만원';
+}
+const ymLabel = (ym) => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
+function spanLabel(w) {
+  if (!w) return '';
+  const s = w.start.slice(0, 7), e = w.ym;
+  return s.slice(0, 4) === e.slice(0, 4) ? `${s.slice(0, 4)}년 ${Number(s.slice(5))}~${Number(e.slice(5))}월` : `${ymLabel(s)}~${ymLabel(e)}`;
+}
+const md = (iso) => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8))}일`;
+function dir(p) { if (p == null) return null; if (Math.abs(p) < 0.5) return 'flat'; return p > 0 ? 'up' : 'down'; }
+function pctText(p, digits = 1) {
+  if (p == null) return '—';
+  const d = dir(p);
+  const v = Math.abs(p).toFixed(digits);
+  return d === 'flat' ? `보합(${p > 0 ? '+' : p < 0 ? '−' : ''}${v}%)` : `${d === 'up' ? '▲' : '▼'} ${v}%`;
+}
+function idxText(p) { if (p == null) return '—'; if (p === 0) return '보합 0.00%'; return `${p > 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(2)}%`; }
+const idxDir = (p) => (p == null || p === 0 ? 'flat' : p > 0 ? 'up' : 'down');
+
+// 지역·유형의 지표 하나. 동 값이 표본 부족이면 구 값으로 대신한다
+function metric(gu, dong, seg, kind) {
+  const own = D.areas[dong ? `${gu} ${dong}` : gu]?.[seg]?.[kind];
+  const ok = (m) => m && m.month && m.month.cur && m.month.cur.med != null;
+  if (ok(own)) return { m: own, fallback: false };
+  if (dong) { const g = D.areas[gu]?.[seg]?.[kind]; if (ok(g)) return { m: g, fallback: true }; }
+  return { m: own || null, fallback: false };
+}
+// 화면에 보일 숫자로 바꾼다
+function view(gu, dong, seg, kind) {
+  const { m, fallback } = metric(gu, dong, seg, kind);
+  const std = D.std[seg];
+  const cur = m?.month?.cur;
+  const out = { kind, fallback, n: cur?.n || 0, yoy: m?.month?.yoy ?? null, chg: m?.month?.chg ?? null, trend: (m?.trend || []).map((t) => t.med), ok: cur?.med != null,
+    yoyNote: m?.month?.ya == null ? '비교 자료 쌓는 중' : '1년 전 거래 적어 생략' };
+  if (!out.ok) return out;
+  if (kind === 'wolse') {
+    const dep = D.stdDep[seg];
+    const monthly = cur.med * std / PY - dep * D.rate / 12;
+    out.big = monthly > 0 ? `월 ${comma(Math.round(monthly))}만원` : '—';
+    out.cap = `${std}㎡ · 보증금 ${money(dep)}일 때`;
+    out.sub = `3.3㎡당 환산월세 ${cur.med.toFixed(1)}만원`;
+    out.short = `보증금 ${money(dep)} / ${out.big}`;
+  } else {
+    out.big = `${money(cur.med * std / PY)}`;
+    out.cap = `전용 ${std}㎡ 환산`;
+    out.sub = `3.3㎡당 ${money(cur.med)}`;
+    out.short = `${std}㎡ ${out.big}`;
+  }
+  return out;
+}
+const KIND_LABEL = { sale: '매매', jeonse: '전세', wolse: '월세' };
+
+// ── SVG 조각 ─────────────────────────────────────────────
+const T = (x, y, s, size, fill, opt = {}) =>
+  `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" font-weight="${opt.w || 400}"${opt.anchor ? ` text-anchor="${opt.anchor}"` : ''}${opt.ls ? ` letter-spacing="${opt.ls}"` : ''}>${esc(s)}</text>`;
+
+function spark(vals, x, y, w, h, th, opt = {}) {
+  const pts = vals.map((v, i) => [i, v]).filter(([, v]) => v != null);
+  if (pts.length < 2) return '';
+  const n = vals.length - 1 || 1;
+  const vs = pts.map((p) => p[1]);
+  let lo = Math.min(...vs), hi = Math.max(...vs);
+  const pad = (hi - lo) * 0.15 || hi * 0.02 || 1; lo -= pad; hi += pad;
+  const X = (i) => x + (i / n) * w, Y = (v) => y + h - ((v - lo) / (hi - lo)) * h;
+  const d = pts.map(([i, v], k) => `${k ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+  const [li, lv] = pts[pts.length - 1];
+  const area = `${d} L${X(li).toFixed(1)},${y + h} L${X(pts[0][0]).toFixed(1)},${y + h} Z`;
+  const sw = opt.sw || 4;
+  return `<path d="${area}" fill="${th.spark}" opacity="0.06"/>` +
+    `<path d="${d}" fill="none" stroke="${th.spark}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" opacity="0.85"/>` +
+    `<circle cx="${X(li).toFixed(1)}" cy="${Y(lv).toFixed(1)}" r="${sw * 2}" fill="${th.accent}"/>`;
+}
+function badge(x, y, p, size, th, anchor = 'start', prefix = '') {
+  const dd = dir(p);
+  const col = p == null ? th.faint : th[dd];
+  return T(x, y, prefix + pctText(p), size, col, { w: 800, anchor });
+}
+
+// 세로로 긴 칸(가로 화면 3열)
+function tileTall(x, y, w, h, v, th, s) {
+  const p = 44 * s;
+  let o = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${28 * s}" fill="${th.card}" stroke="${th.line}" stroke-width="2"/>`;
+  o += T(x + p, y + p + 40 * s, KIND_LABEL[v.kind], 46 * s, th.ink, { w: 800 });
+  if (v.fallback) o += T(x + w - p, y + p + 36 * s, '구 기준', 26 * s, th.faint, { anchor: 'end', w: 700 });
+  if (!v.ok) return o + T(x + p, y + h / 2, '표본이 부족합니다', 40 * s, th.faint, { w: 700 });
+  o += T(x + p, y + p + 100 * s, v.cap, 28 * s, th.sub);
+  o += T(x + p, y + p + 200 * s, v.big, (v.big.length > 7 ? 76 : 92) * s, th.ink, { w: 800, ls: -2 });
+  o += T(x + p, y + p + 250 * s, v.sub, 28 * s, th.sub);
+  o += T(x + p, y + p + 330 * s, '1년 전보다', 28 * s, th.sub, { w: 700 });
+  o += v.yoy == null ? T(x + p + 150 * s, y + p + 330 * s, v.yoyNote, 28 * s, th.faint, { w: 700 })
+                     : badge(x + p + 150 * s, y + p + 332 * s, v.yoy, 40 * s, th);
+  o += T(x + p, y + p + 380 * s, '한 달 전보다', 24 * s, th.faint);
+  o += badge(x + p + 150 * s, y + p + 380 * s, v.chg, 26 * s, th);
+  o += spark(v.trend, x + p, y + h - p - 90 * s, w - 2 * p, 80 * s, th);
+  return o;
+}
+// 가로로 넓은 칸(세로 화면·블로그·단톡방)
+function tileWide(x, y, w, h, v, th, s) {
+  const p = 40 * s;
+  let o = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${26 * s}" fill="${th.card}" stroke="${th.line}" stroke-width="2"/>`;
+  const cy = y + h / 2;
+  o += T(x + p, y + p + 34 * s, KIND_LABEL[v.kind], 40 * s, th.ink, { w: 800 });
+  o += T(x + p + 100 * s, y + p + 32 * s, v.ok ? v.cap : '', 24 * s, th.sub);
+  if (v.fallback) o += T(x + w - p, y + p + 30 * s, '구 기준', 24 * s, th.faint, { anchor: 'end', w: 700 });
+  if (!v.ok) return o + T(x + p, cy + 40 * s, '표본이 부족합니다', 36 * s, th.faint, { w: 700 });
+  o += T(x + p, cy + 44 * s, v.big, (v.big.length > 7 ? 66 : 80) * s, th.ink, { w: 800, ls: -2 });
+  o += T(x + p, y + h - p + 4 * s, v.sub, 24 * s, th.sub);
+  const rx = x + w * 0.56, rw = w * 0.44 - p;
+  o += T(rx, cy - 18 * s, '1년 전보다', 24 * s, th.sub, { w: 700 });
+  o += v.yoy == null ? T(rx + 130 * s, cy - 18 * s, v.yoyNote, 24 * s, th.faint, { w: 700 })
+                     : badge(rx + 130 * s, cy - 16 * s, v.yoy, 36 * s, th);
+  o += T(rx, cy + 18 * s, '한 달 전보다', 20 * s, th.faint);
+  o += badge(rx + 130 * s, cy + 18 * s, v.chg, 22 * s, th);
+  o += spark(v.trend, rx, cy + 34 * s, rw, h / 2 - p - 34 * s, th, { sw: 3 });
+  return o;
+}
+
+function header(W, s, th, eyebrow, title, right, p) {
+  let o = T(p, p + 34 * s, eyebrow, 30 * s, th.accent, { w: 800, ls: 1 });
+  o += T(p, p + 112 * s, title, 68 * s, th.ink, { w: 800, ls: -1.5 });
+  if (right) o += right.map((r, i) => T(W - p, p + 34 * s + i * 42 * s, r, (i ? 26 : 30) * s, i ? th.sub : th.ink, { anchor: 'end', w: i ? 400 : 700 })).join('');
+  return o;
+}
+function wrap(lines, max) {
+  const out = [];
+  for (const l of lines) {
+    if (l.length <= max) { out.push(l); continue; }
+    const parts = l.split(' · '); let cur = '';
+    for (const part of parts) { const nx = cur ? cur + ' · ' + part : part; if (nx.length > max && cur) { out.push(cur); cur = part; } else cur = nx; }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+function footer(W, y, s, th, p, lines, office) {
+  let o = '';
+  const hasOffice = office.name || office.tel;
+  lines = wrap(lines, Math.floor((W - 2 * p - (hasOffice ? 260 * s : 0)) / (12.5 * s)));
+  lines.forEach((l, i) => { o += T(p, y + i * 30 * s, l, 22 * s, th.faint); });
+  if (office.name || office.tel) {
+    o += T(W - p, y, office.name || '', 26 * s, th.ink, { anchor: 'end', w: 800 });
+    if (office.tel) o += T(W - p, y + 34 * s, office.tel, 24 * s, th.sub, { anchor: 'end', w: 700 });
+  }
+  return o;
+}
+
+function areaTitle(st) { return `${st.gu}${st.dong ? ' ' + st.dong : ''}`; }
+
+// 월간 시세 카드
+function monthCard(st, fmt, th) {
+  const [W, H] = FMT[fmt];
+  const s = fmt === 'landscape' ? 1 : fmt === 'portrait' ? 1.05 : fmt === 'kakao' ? 0.9 : 1;
+  const p = (fmt === 'landscape' ? 80 : 64) * s;
+  const vs = ['sale', 'jeonse', 'wolse'].map((k) => view(st.gu, st.dong, st.seg, k));
+  const sw = D.windows.sale.month, rw = D.windows.rent.month;
+  const title = `${areaTitle(st)} ${SEG_NAME[st.seg]}`;
+  const period = spanLabel(sw);
+  const right = [`${period} 계약 기준`, '최근 3개월 중위값'];
+  let o = `<rect width="${W}" height="${H}" fill="${th.bg}"/>`;
+  o += header(W, s, th, '우리동네 시세 지수표', title, fmt === 'landscape' ? right : null, p);
+  let top = p + 150 * s;
+  if (fmt !== 'landscape') { o += T(p, top + 6 * s, `${period} 계약 · 최근 3개월 중위값 · ${SEG_LONG[st.seg]}`, 28 * s, th.sub); top += 40 * s; }
+  const footH = (fmt === 'kakao' ? 96 : 130) * s;
+  const weekH = st.seg === 'apt' ? 76 * s : 0;
+  const bottom = H - p - footH - weekH;
+  if (fmt === 'landscape') {
+    const gap = 36, tw = (W - 2 * p - 2 * gap) / 3, th_ = bottom - top - 20;
+    vs.forEach((v, i) => { o += tileTall(p + i * (tw + gap), top + 10, tw, th_, v, th, 1); });
+  } else {
+    const gap = 22 * s, th_ = (bottom - top - 2 * gap - 10 * s) / 3;
+    vs.forEach((v, i) => { o += tileWide(p, top + 10 * s + i * (th_ + gap), W - 2 * p, th_, v, th, fmt === 'portrait' ? 1.1 : s); });
+  }
+  if (weekH) {
+    const r = D.rone.byArea[st.gu];
+    const y = bottom + 10 * s, h = weekH - 14 * s;
+    o += `<rect x="${p}" y="${y}" width="${W - 2 * p}" height="${h}" rx="${h / 2}" fill="${th.band}"/>`;
+    const txt = r ? `이번 주 ${st.gu} 아파트값  ` : '부동산원 주간지수 없음';
+    o += T(p + 34 * s, y + h / 2 + 11 * s, txt, 30 * s, th.bandInk, { w: 700 });
+    if (r) {
+      const tw = txt.length * 27 * s;
+      o += T(p + 34 * s + tw, y + h / 2 + 11 * s, idxText(r.last), 32 * s, th[idxDir(r.last)] === th.flat ? th.bandInk : (r.last > 0 ? '#ff6b75' : '#7aa2ff'), { w: 800 });
+      o += T(W - p - 34 * s, y + h / 2 + 10 * s, `한국부동산원 · ${md(D.rone.asOf)} 기준`, 24 * s, '#c5cede', { anchor: 'end' });
+    }
+  }
+  const fb = vs.some((v) => v.fallback) ? ' · "구 기준"은 동 표본이 적어 구 값을 쓴 것' : '';
+  const lines = [
+    `매매 ${period}(확정) · 전월세 ${spanLabel(rw)}${rw?.provisional ? '(신고 진행 중)' : ''} · 표본 매매 ${comma(vs[0].n)} / 전세 ${comma(vs[1].n)} / 월세 ${comma(vs[2].n)}건${fb}`,
+    `출처 국토교통부 실거래가 공개자료(해제·직거래 제외) · 월세는 보증금을 연 ${D.rate * 100}%로 환산해 비교 · 시세 참고용이며 개별 매물 가격과 다를 수 있습니다`,
+  ];
+  if (fmt === 'kakao') lines.splice(1, 1, '출처 국토교통부 실거래가 · 시세 참고용이며 개별 매물 가격과 다를 수 있습니다');
+  o += footer(W, H - p - footH + 40 * s, s * (fmt === 'landscape' ? 1 : 0.95), th, p, lines, st.office);
+  return svgWrap(W, H, o);
+}
+
+// 주간 아파트값 카드(한국부동산원 주간 매매가격지수, 구 단위)
+function weekCard(st, fmt, th) {
+  const [W, H] = FMT[fmt];
+  const s = fmt === 'landscape' ? 1 : fmt === 'kakao' ? 0.9 : 1.05;
+  const p = (fmt === 'landscape' ? 80 : 64) * s;
+  const r = D.rone.byArea[st.gu], seoul = D.rone.byArea['서울'];
+  let o = `<rect width="${W}" height="${H}" fill="${th.bg}"/>`;
+  o += header(W, s, th, '이번 주 우리동네 아파트값', `${st.gu} 아파트`, fmt === 'landscape' ? [`${md(D.rone.asOf)} 조사 기준`, '전주 대비 변동률'] : null, p);
+  let top = p + 160 * s;
+  if (fmt !== 'landscape') { o += T(p, top, `${md(D.rone.asOf)} 조사 기준 · 전주 대비 변동률`, 28 * s, th.sub); top += 30 * s; }
+  if (!r) return svgWrap(W, H, o + T(p, top + 120, '주간지수 자료가 없습니다', 44, th.faint));
+  const footH = 110 * s;
+  const boxH = H - top - p - footH;
+  o += `<rect x="${p}" y="${top + 10 * s}" width="${W - 2 * p}" height="${boxH - 10 * s}" rx="${30 * s}" fill="${th.card}" stroke="${th.line}" stroke-width="2"/>`;
+  const ip = 56 * s, bx = p + ip, by = top + 10 * s + ip;
+  const big = idxText(r.last);
+  const col = r.last === 0 ? th.flat : th[idxDir(r.last)];
+  const land = fmt === 'landscape';
+  o += T(bx, by + 40 * s, '이번 주', 36 * s, th.sub, { w: 700 });
+  o += T(bx, by + 190 * s, big, 150 * s, col, { w: 800, ls: -4 });
+  const streakTxt = r.streak >= 2 ? `${r.streak}주${r.streak >= r.series.length ? ' 넘게' : ''} 연속 ${r.last > 0 ? '상승' : '하락'}` : r.last === 0 ? '변동 없음' : '';
+  const lines = [
+    [`최근 4주 누적`, idxText(r.cum4), idxDir(r.cum4)],
+    [`서울 전체 이번 주`, idxText(seoul?.last), idxDir(seoul?.last)],
+  ];
+  let ly = by + 270 * s;
+  if (streakTxt) { o += T(bx, ly, streakTxt, 40 * s, th.ink, { w: 800 }); ly += 70 * s; }
+  lines.forEach(([a, b, d]) => { o += T(bx, ly, a, 30 * s, th.sub); o += T(bx + 300 * s, ly, b, 32 * s, d === 'flat' ? th.flat : th[d], { w: 800 }); ly += 56 * s; });
+  // 막대: 최근 주별 변동률
+  const ser = r.series;
+  const cx = land ? p + (W - 2 * p) * 0.5 : bx;
+  const cw = land ? (W - 2 * p) * 0.5 - ip : W - 2 * p - 2 * ip;
+  const cy0 = land ? by + 10 * s : ly + 40 * s;
+  const ch = land ? boxH - 2 * ip - 70 * s : top + boxH - ip - cy0 - 60 * s;
+  if (ch > 120) {
+    o += T(cx, cy0, `최근 ${ser.length}주 흐름`, 28 * s, th.sub, { w: 700 });
+    const gy = cy0 + 30 * s, gh = ch - 50 * s;
+    const hi = Math.max(0, ...ser.map((x) => x.pct)), lo = Math.min(0, ...ser.map((x) => x.pct));
+    const span = Math.max(0.05, hi - lo);
+    const usable = gh - 64 * s;
+    const zero = gy + 30 * s + (hi / span) * usable;
+    o += `<line x1="${cx}" x2="${cx + cw}" y1="${zero}" y2="${zero}" stroke="${th.line}" stroke-width="2"/>`;
+    const bw = cw / ser.length;
+    ser.forEach((x, i) => {
+      const bh = Math.abs(x.pct) / span * usable;
+      const c = x.pct === 0 ? th.flat : th[idxDir(x.pct)];
+      const X = cx + i * bw + bw * 0.18, Wd = bw * 0.64;
+      o += `<rect x="${X.toFixed(1)}" y="${(x.pct >= 0 ? zero - bh : zero).toFixed(1)}" width="${Wd.toFixed(1)}" height="${Math.max(bh, 2).toFixed(1)}" rx="${4 * s}" fill="${c}" opacity="${i === ser.length - 1 ? 1 : 0.55}"/>`;
+      if (i === ser.length - 1) o += T(X + Wd / 2, (x.pct >= 0 ? zero - bh - 10 * s : zero - 12 * s), (x.pct > 0 ? '+' : '') + x.pct.toFixed(2), 24 * s, c, { anchor: 'middle', w: 800 });
+      if (i === 0 || i === ser.length - 1 || i % 3 === 0) o += T(X + Wd / 2, gy + gh + 4 * s, md(x.asOf).replace('월 ', '/').replace('일', ''), 20 * s, th.faint, { anchor: 'middle' });
+    });
+  }
+  const fl = [`출처 한국부동산원 주간 아파트 매매가격지수(전주 대비) · 자치구 단위 지수입니다${st.dong ? `(${st.dong}만의 값이 아님)` : ''}`,
+              '비아파트는 주간 공식 지수가 없어 월간 시세에서 확인하세요 · 시세 참고용입니다'];
+  o += footer(W, H - p - footH + 46 * s, s * 0.95, th, p, fl, st.office);
+  return svgWrap(W, H, o);
+}
+function svgWrap(W, H, body) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${FONT}">${body}</svg>`;
+}
+function render(st, fmt, theme) {
+  const th = THEMES[theme || (fmt === 'landscape' || fmt === 'portrait' ? 'dark' : 'light')];
+  return st.slide === 'week' ? weekCard(st, fmt, th) : monthCard(st, fmt, th);
+}
+
+// ── 문구(단톡방·블로그) ─────────────────────────────────
+function lineFor(v) {
+  if (!v.ok) return `${KIND_LABEL[v.kind]}  표본 부족`;
+  const yoy = v.yoy == null ? `1년 전 비교: ${v.yoyNote}` : `1년 전보다 ${pctText(v.yoy)}`;
+  return `${KIND_LABEL[v.kind]}  ${v.kind === 'wolse' ? `${D.std[v.seg || 'apt']}㎡ ` : ''}${v.short} (${v.sub})\n      ${yoy} · 한 달 전보다 ${pctText(v.chg)}${v.fallback ? ' · 구 기준' : ''}`;
+}
+function kakaoText(st) {
+  const out = [];
+  for (const seg of (st.both ? ['apt', 'non'] : [st.seg])) {
+    const vs = ['sale', 'jeonse', 'wolse'].map((k) => Object.assign(view(st.gu, st.dong, seg, k), { seg }));
+    out.push(`[${areaTitle(st)} ${SEG_NAME[seg]} 시세 · ${spanLabel(D.windows.sale.month)} 계약]`);
+    vs.forEach((v) => out.push('■ ' + lineFor(v)));
+    out.push('');
+  }
+  const r = D.rone.byArea[st.gu];
+  if (r) out.push(`■ 이번 주 ${st.gu} 아파트값 ${idxText(r.last)}${r.streak >= 2 ? ` (${r.streak}주${r.streak >= r.series.length ? ' 넘게' : ''} 연속 ${r.last > 0 ? '상승' : '하락'})` : ''} — 한국부동산원 ${md(D.rone.asOf)} 기준`);
+  out.push(`※ 국토교통부 실거래가 최근 3개월 중위값(해제·직거래 제외). 금액은 아파트 84㎡·비아파트 33㎡ 환산, 월세는 보증금 ${money(D.stdDep.apt)}(비아파트 ${money(D.stdDep.non)})일 때. 시세 참고용입니다.`);
+  if (st.office.name || st.office.tel) out.push(`${st.office.name || ''} ${st.office.tel || ''}`.trim());
+  return out.join('\n');
+}
+function blogText(st) {
+  const name = areaTitle(st);
+  const period = spanLabel(D.windows.sale.month);
+  const p = [];
+  p.push(`${name} ${period} 시세 정리`);
+  p.push('');
+  p.push(`${name}의 최근 3개월(${period}) 실거래를 모아 아파트와 빌라·오피스텔 시세를 정리했습니다. 한 달 거래만 보면 큰 평형·작은 평형이 섞여 숫자가 크게 흔들리므로, 3개월치 거래의 가운데 값(중위값)을 쓰고 같은 면적으로 환산했습니다.`);
+  for (const seg of ['apt', 'non']) {
+    const vs = ['sale', 'jeonse', 'wolse'].map((k) => Object.assign(view(st.gu, st.dong, seg, k), { seg }));
+    p.push('');
+    p.push(`■ ${seg === 'apt' ? '아파트 (전용 84㎡ 기준)' : '빌라·오피스텔·원룸 (전용 33㎡ 기준)'}`);
+    vs.forEach((v) => {
+      if (!v.ok) { p.push(`- ${KIND_LABEL[v.kind]}: 거래가 적어 이번에는 생략합니다.`); return; }
+      const yoy = v.yoy == null ? (v.yoyNote === '비교 자료 쌓는 중' ? '1년 전과의 비교는 자료가 쌓이는 대로 알려드리겠습니다' : '1년 전 같은 기간 거래가 적어 비교는 생략합니다') : `1년 전보다 ${pctText(v.yoy)}`;
+      p.push(`- ${KIND_LABEL[v.kind]}: ${v.short} (${v.sub}) — ${yoy}${v.fallback ? ` (${st.dong} 거래가 적어 ${st.gu} 기준)` : ''}`);
+    });
+    const ratio = (D.areas[st.dong ? `${st.gu} ${st.dong}` : st.gu] || D.areas[st.gu])[seg].jeonseRatio;
+    if (ratio) p.push(`- 전세가율(3.3㎡당 전세 ÷ 매매): 약 ${Math.round(ratio)}%`);
+  }
+  const r = D.rone.byArea[st.gu];
+  if (r) { p.push(''); p.push(`■ 이번 주 흐름\n한국부동산원 주간 조사(${md(D.rone.asOf)} 기준)에서 ${st.gu} 아파트값은 전주보다 ${idxText(r.last)} 움직였고, 최근 4주 누적으로는 ${idxText(r.cum4)}입니다. 서울 전체는 ${idxText(D.rone.byArea['서울']?.last)}입니다.`); }
+  p.push('');
+  p.push(`※ 자료: 국토교통부 실거래가 공개자료(해제·직거래 제외), 한국부동산원 주간 아파트 매매가격지수. 월세는 보증금을 연 ${D.rate * 100}%로 환산해 비교했습니다. 전월세는 신고 기한이 남은 거래가 있어 숫자가 조금 바뀔 수 있습니다. 개별 매물 가격은 층·향·상태에 따라 다르니 상담 시 자세히 안내해 드립니다.`);
+  if (st.office.name || st.office.tel) p.push(`${st.office.name || ''} ${st.office.tel || ''}`.trim());
+  return p.join('\n');
+}
+
+// ── 상태(URL) ──────────────────────────────────────────
+const q = new URLSearchParams(location.search);
+const gus = Object.keys(D.gus);
+const st = {
+  gu: gus.includes(q.get('gu')) ? q.get('gu') : '마포구',
+  dong: q.get('dong') || '',
+  seg: q.get('seg') === 'non' ? 'non' : 'apt',
+  slide: q.get('slide') === 'week' ? 'week' : 'month',
+  fmt: FMT[q.get('fmt')] ? q.get('fmt') : 'blog',
+  office: { name: q.get('office') ?? localStorage.getItem('ni.office') ?? '', tel: q.get('tel') ?? localStorage.getItem('ni.tel') ?? '' },
+};
+if (st.dong && !D.gus[st.gu].includes(st.dong)) st.dong = '';
+
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1800); }
+
+// ── 디스플레이 모드: ?view=display ────────────────────────
+if (q.get('view') === 'display') {
+  document.body.classList.add('display');
+  const screen = document.getElementById('screen');
+  const secs = Math.max(5, Number(q.get('sec')) || 12);
+  const segs = q.get('seg') === 'apt' ? ['apt'] : q.get('seg') === 'non' ? ['non'] : ['apt', 'non'];
+  const slides = [];
+  for (const seg of segs) { slides.push({ seg, slide: 'month' }); if (seg === 'apt') slides.push({ seg, slide: 'week' }); }
+  const draw = () => {
+    const fmt = q.get('orient') === 'portrait' || (q.get('orient') !== 'landscape' && innerHeight > innerWidth) ? 'portrait' : 'landscape';
+    screen.innerHTML = slides.map((sl, i) => `<div class="slide${i === cur ? ' on' : ''}">${render({ ...st, ...sl }, fmt, q.get('theme'))}</div>`).join('');
+  };
+  let cur = 0;
+  draw();
+  addEventListener('resize', draw);
+  if (slides.length > 1) setInterval(() => {
+    const els = screen.querySelectorAll('.slide');
+    els[cur].classList.remove('on'); cur = (cur + 1) % slides.length; els[cur].classList.add('on');
+  }, secs * 1000);
+  // 1시간마다 새 자료(index-data.js)만 다시 받아 본다. 페이지를 통째로 새로고침하지 않는다 —
+  // 인터넷이 끊긴 때 새로고침하면 화면이 빈 오류 페이지가 된다. 받기에 실패하거나 자료가 깨져 있으면 지금 화면을 그대로 둔다.
+  const refreshData = () => {
+    const old = window.__NEIGHBORHOOD_INDEX__;
+    const tag = document.createElement('script');
+    tag.src = 'index-data.js?t=' + Date.now();
+    tag.onload = () => {
+      const nd = window.__NEIGHBORHOOD_INDEX__;
+      if (nd && nd !== old && nd.areas && nd.windows && nd.builtAt !== old.builtAt) { D = nd; draw(); }
+      else window.__NEIGHBORHOOD_INDEX__ = old;
+      tag.remove();
+    };
+    tag.onerror = () => { window.__NEIGHBORHOOD_INDEX__ = old; tag.remove(); };
+    document.head.appendChild(tag);
+  };
+  setInterval(refreshData, 60 * 60 * 1000);
+  window.__niRefresh = refreshData; // 점검용(콘솔에서 바로 불러 볼 수 있게)
+  // 화면 코드(index.html)가 바뀐 것은 하루 한 번, 서버에 닿을 때만 새로고침해서 반영한다
+  setInterval(async () => {
+    try { const r = await fetch(location.pathname + '?ping=' + Date.now(), { cache: 'no-store' }); if (r.ok) location.reload(); } catch { /* 끊김: 그대로 둔다 */ }
+  }, 24 * 60 * 60 * 1000);
+  return;
+}
+
+// ── 편집 화면 ───────────────────────────────────────────
+const $ = (id) => document.getElementById(id);
+const guSel = $('gu'), dongSel = $('dong');
+guSel.innerHTML = gus.map((g) => `<option${g === st.gu ? ' selected' : ''}>${g}</option>`).join('');
+function fillDongs() {
+  dongSel.innerHTML = `<option value="">${st.gu} 전체</option>` + D.gus[st.gu].map((d) => `<option${d === st.dong ? ' selected' : ''}>${d}</option>`).join('');
+}
+function syncButtons() {
+  for (const [id, key] of [['segBtns', 'seg'], ['slideBtns', 'slide'], ['fmtBtns', 'fmt']])
+    $(id).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === st[key]));
+}
+function urlFor(extra = {}) {
+  const u = new URL(location.href.split('?')[0]);
+  const p = { gu: st.gu, dong: st.dong, seg: st.seg, slide: st.slide, fmt: st.fmt, office: st.office.name, tel: st.office.tel, ...extra };
+  for (const [k, v] of Object.entries(p)) if (v) u.searchParams.set(k, v);
+  return u.toString();
+}
+function update() {
+  syncButtons();
+  $('stage').innerHTML = render(st, st.fmt);
+  history.replaceState(null, '', urlFor());
+}
+guSel.onchange = () => { st.gu = guSel.value; st.dong = ''; fillDongs(); update(); };
+dongSel.onchange = () => { st.dong = dongSel.value; update(); };
+for (const [id, key] of [['segBtns', 'seg'], ['slideBtns', 'slide'], ['fmtBtns', 'fmt']])
+  $(id).addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; st[key] = b.dataset.v; update(); });
+$('office').value = st.office.name; $('tel').value = st.office.tel;
+$('office').oninput = (e) => { st.office.name = e.target.value; localStorage.setItem('ni.office', st.office.name); update(); };
+$('tel').oninput = (e) => { st.office.tel = e.target.value; localStorage.setItem('ni.tel', st.office.tel); update(); };
+
+async function copy(text, label) {
+  try { await navigator.clipboard.writeText(text); toast(`${label} 복사됨`); }
+  catch { prompt(`${label} — 직접 복사하세요`, text); }
+}
+$('btnKakao').onclick = () => copy(kakaoText({ ...st, both: false }), '단톡방 문구');
+$('btnBlog').onclick = () => copy(blogText(st), '블로그 문구');
+$('btnDisplay').onclick = () => {
+  const orient = st.fmt === 'portrait' ? 'portrait' : 'landscape';
+  window.open(urlFor({ view: 'display', orient, slide: '', fmt: '', seg: '' }), '_blank');
+};
+$('btnPng').onclick = async () => {
+  const [W, H] = FMT[st.fmt];
+  const svg = render(st, st.fmt);
+  const img = new Image();
+  img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+  await img.decode();
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  c.getContext('2d').drawImage(img, 0, 0, W, H);
+  URL.revokeObjectURL(img.src);
+  c.toBlob((b) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = `지수표_${areaTitle(st).replace(' ', '_')}_${SEG_NAME[st.seg]}_${st.slide === 'week' ? '주간' : '월간'}_${st.fmt}_${D.windows.sale.month.ym}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('이미지 저장됨');
+  }, 'image/png');
+};
+const sw = D.windows.sale.month, rw = D.windows.rent.month;
+$('basisHint').innerHTML = `자료 기준<br>· 매매 ${spanLabel(sw)} 계약(신고 확정분) · 대시보드 수집 ${D.dashGeneratedAt}<br>· 전월세 ${spanLabel(rw)} 계약${rw?.provisional ? '(신고 진행 중)' : ''} · 원자료 ${D.coverage.rent.to}까지${rw && !rw.yearAgo ? '<br>· 전월세 1년 전 비교: 원자료가 ' + D.coverage.rent.from.slice(0, 7) + '부터라 아직 없음' : ''}<br>· 부동산원 주간지수 ${D.rone.asOf} 조사분`;
+fillDongs();
+update();
+})();
+</script>
+</body>
+</html>
