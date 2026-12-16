@@ -53,7 +53,10 @@
       <button data-v="blog">블로그</button><button data-v="kakao">단톡방</button><button data-v="landscape">가로 화면</button><button data-v="portrait">세로 화면</button></div></div>
     <div class="field"><label>사무소 표시 (선택)</label>
       <input type="text" id="office" placeholder="예: ○○공인중개사사무소" style="margin-bottom:6px">
-      <input type="text" id="tel" placeholder="예: 02-000-0000"></div>
+      <input type="text" id="tel" placeholder="연락처 예: 02-000-0000" style="margin-bottom:6px">
+      <input type="text" id="ceo" placeholder="대표 공인중개사 성명" style="margin-bottom:6px">
+      <input type="text" id="reg" placeholder="등록번호" style="margin-bottom:6px">
+      <input type="text" id="addr" placeholder="사무소 소재지"></div>
     <div class="actions">
       <button class="primary" id="btnPng">이미지(PNG) 저장</button>
       <button id="btnKakao">단톡방 문구 복사</button>
@@ -223,13 +226,19 @@ function wrap(lines, max) {
   }
   return out;
 }
+function officeLine(o) {
+  const parts = [o.ceo && `대표 ${o.ceo}`, o.reg && `등록번호 ${o.reg}`, o.addr].filter(Boolean);
+  return parts.length ? parts.join(' · ') : '';
+}
 function footer(W, y, s, th, p, lines, office) {
+  const ol = officeLine(office);
+  if (ol) lines = [...lines, `${office.office || '중개사무소'} · ${ol}`];
   let o = '';
-  const hasOffice = office.name || office.tel;
+  const hasOffice = office.office || office.tel;
   lines = wrap(lines, Math.floor((W - 2 * p - (hasOffice ? 260 * s : 0)) / (12.5 * s)));
   lines.forEach((l, i) => { o += T(p, y + i * 30 * s, l, 22 * s, th.faint); });
-  if (office.name || office.tel) {
-    o += T(W - p, y, office.name || '', 26 * s, th.ink, { anchor: 'end', w: 800 });
+  if (office.office || office.tel) {
+    o += T(W - p, y, office.office || '', 26 * s, th.ink, { anchor: 'end', w: 800 });
     if (office.tel) o += T(W - p, y + 34 * s, office.tel, 24 * s, th.sub, { anchor: 'end', w: 700 });
   }
   return o;
@@ -365,7 +374,7 @@ function kakaoText(st) {
   const r = D.rone.byArea[st.gu];
   if (r) out.push(`■ 이번 주 ${st.gu} 아파트값 ${idxText(r.last)}${r.streak >= 2 ? ` (${r.streak}주${r.streak >= r.series.length ? ' 넘게' : ''} 연속 ${r.last > 0 ? '상승' : '하락'})` : ''} — 한국부동산원 ${md(D.rone.asOf)} 기준`);
   out.push(`※ 국토교통부 실거래가 최근 3개월 중위값(해제·직거래 제외). 금액은 아파트 84㎡·비아파트 33㎡ 환산, 월세는 보증금 ${money(D.stdDep.apt)}(비아파트 ${money(D.stdDep.non)})일 때. 시세 참고용입니다.`);
-  if (st.office.name || st.office.tel) out.push(`${st.office.name || ''} ${st.office.tel || ''}`.trim());
+  { const o = st.office, t = [o.office, o.tel, officeLine(o)].filter(Boolean).join(' · '); if (t) out.push(t); }
   return out.join('\n');
 }
 function blogText(st) {
@@ -391,12 +400,13 @@ function blogText(st) {
   if (r) { p.push(''); p.push(`■ 이번 주 흐름\n한국부동산원 주간 조사(${md(D.rone.asOf)} 기준)에서 ${st.gu} 아파트값은 전주보다 ${idxText(r.last)} 움직였고, 최근 4주 누적으로는 ${idxText(r.cum4)}입니다. 서울 전체는 ${idxText(D.rone.byArea['서울']?.last)}입니다.`); }
   p.push('');
   p.push(`※ 자료: 국토교통부 실거래가 공개자료(해제·직거래 제외), 한국부동산원 주간 아파트 매매가격지수. 월세는 보증금을 연 ${D.rate * 100}%로 환산해 비교했습니다. 전월세는 신고 기한이 남은 거래가 있어 숫자가 조금 바뀔 수 있습니다. 개별 매물 가격은 층·향·상태에 따라 다르니 상담 시 자세히 안내해 드립니다.`);
-  if (st.office.name || st.office.tel) p.push(`${st.office.name || ''} ${st.office.tel || ''}`.trim());
+  { const o = st.office, t = [o.office, o.tel, officeLine(o)].filter(Boolean).join(' · '); if (t) p.push(t); }
   return p.join('\n');
 }
 
 // ── 상태(URL) ──────────────────────────────────────────
 const q = new URLSearchParams(location.search);
+const OFFICE_KEYS = ['office', 'tel', 'ceo', 'reg', 'addr'];
 const gus = Object.keys(D.gus);
 const st = {
   gu: gus.includes(q.get('gu')) ? q.get('gu') : '마포구',
@@ -404,7 +414,8 @@ const st = {
   seg: q.get('seg') === 'non' ? 'non' : 'apt',
   slide: q.get('slide') === 'week' ? 'week' : 'month',
   fmt: FMT[q.get('fmt')] ? q.get('fmt') : 'blog',
-  office: { name: q.get('office') ?? localStorage.getItem('ni.office') ?? '', tel: q.get('tel') ?? localStorage.getItem('ni.tel') ?? '' },
+  // 사무소를 표시할 때는 공인중개사법 시행령 제17조의2 제1항의 다섯 가지(명칭·소재지·연락처·등록번호·대표 성명)를 함께 싣는다
+  office: Object.fromEntries(OFFICE_KEYS.map((k) => [k, q.get(k) ?? localStorage.getItem('ni.' + k) ?? ''])),
 };
 if (st.dong && !D.gus[st.gu].includes(st.dong)) st.dong = '';
 
@@ -466,7 +477,7 @@ function syncButtons() {
 }
 function urlFor(extra = {}) {
   const u = new URL(location.href.split('?')[0]);
-  const p = { gu: st.gu, dong: st.dong, seg: st.seg, slide: st.slide, fmt: st.fmt, office: st.office.name, tel: st.office.tel, ...extra };
+  const p = { gu: st.gu, dong: st.dong, seg: st.seg, slide: st.slide, fmt: st.fmt, ...st.office, ...extra };
   for (const [k, v] of Object.entries(p)) if (v) u.searchParams.set(k, v);
   return u.toString();
 }
@@ -479,9 +490,10 @@ guSel.onchange = () => { st.gu = guSel.value; st.dong = ''; fillDongs(); update(
 dongSel.onchange = () => { st.dong = dongSel.value; update(); };
 for (const [id, key] of [['segBtns', 'seg'], ['slideBtns', 'slide'], ['fmtBtns', 'fmt']])
   $(id).addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; st[key] = b.dataset.v; update(); });
-$('office').value = st.office.name; $('tel').value = st.office.tel;
-$('office').oninput = (e) => { st.office.name = e.target.value; localStorage.setItem('ni.office', st.office.name); update(); };
-$('tel').oninput = (e) => { st.office.tel = e.target.value; localStorage.setItem('ni.tel', st.office.tel); update(); };
+for (const k of OFFICE_KEYS) {
+  $(k).value = st.office[k];
+  $(k).oninput = (e) => { st.office[k] = e.target.value; localStorage.setItem('ni.' + k, e.target.value); update(); };
+}
 
 async function copy(text, label) {
   try { await navigator.clipboard.writeText(text); toast(`${label} 복사됨`); }
